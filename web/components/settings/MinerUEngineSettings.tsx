@@ -436,6 +436,7 @@ export function MinerUEngineSettings() {
             description={t("ModelScope is usually faster in mainland China.")}
             control={
               <select
+                aria-label={t("Download source")}
                 className={`${nativeSelectClass} w-44`}
                 value={draft.model_download_source}
                 onChange={(e) =>
@@ -479,6 +480,7 @@ export function MinerUEngineSettings() {
             control={
               <div className="flex items-center gap-2">
                 <select
+                  aria-label={`${t("Download models")}: ${t("Type")}`}
                   className={`${nativeSelectClass} w-28`}
                   value={downloadType}
                   onChange={(e) =>
@@ -664,6 +666,7 @@ export function MinerUEngineSettings() {
           )}
           control={
             <select
+              aria-label={t("Model version")}
               className={`${nativeSelectClass} w-40`}
               value={draft.model_version}
               onChange={(e) =>

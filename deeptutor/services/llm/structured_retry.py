@@ -33,8 +33,24 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT
+from deeptutor.services.llm.config import get_llm_config
+from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT, retry_effort_for
 from deeptutor.utils.json_parser import parse_json_response
+
+
+def retry_reasoning_effort() -> str | None:
+    """The effort for the one retry: thinking turned down, never turned back on.
+
+    ``None`` keeps the configured effort. A model configured with thinking off
+    (``none``/``minimal``/``minimum``) must stay off: asking it for
+    :data:`RETRY_REASONING_EFFORT` would switch thinking on for the retry
+    (#3133).
+    """
+    try:
+        configured = get_llm_config().reasoning_effort
+    except Exception:
+        return RETRY_REASONING_EFFORT
+    return retry_effort_for(configured)
 
 
 def json_payload_is_usable(payload: Any, expected_key: str | None) -> bool:
@@ -54,9 +70,9 @@ async def payload_with_reasoning_retry(
 ) -> Any:
     """Run ``run`` for a parsed payload, retrying once at low reasoning effort.
 
-    ``run`` receives the ``reasoning_effort`` to use (``None`` on the first
-    attempt = whatever the model is configured for) and returns the raw
-    response text.
+    ``run`` receives the ``reasoning_effort`` to use (``None`` = whatever the
+    model is configured for, always on the first attempt and on the retry when
+    thinking is configured off) and returns the raw response text.
 
     ``is_usable`` decides what "the model answered" means for this call site,
     and it belongs to the caller: a step expecting an object keyed by
@@ -66,6 +82,7 @@ async def payload_with_reasoning_retry(
     one, else ``None``.
     """
     first = None
+    retry_effort = retry_reasoning_effort()
     try:
         first = parse_json_response(
             await run(None), logger_instance=logger_instance, fallback=None
@@ -79,13 +96,13 @@ async def payload_with_reasoning_retry(
         if logger_instance:
             logger_instance.warning(
                 f"Initial LLM call failed ({exc}); retrying at "
-                f"reasoning_effort='{RETRY_REASONING_EFFORT}'"
+                f"reasoning_effort='{retry_effort}'"
             )
 
     retried = None
     try:
         retried = parse_json_response(
-            await run(RETRY_REASONING_EFFORT),
+            await run(retry_effort),
             logger_instance=logger_instance,
             fallback=None,
         )
@@ -94,7 +111,7 @@ async def payload_with_reasoning_retry(
     except Exception as exc:
         if logger_instance:
             logger_instance.warning(
-                f"Retry LLM call at reasoning_effort='{RETRY_REASONING_EFFORT}' "
+                f"Retry LLM call at reasoning_effort='{retry_effort}' "
                 f"also failed: {exc}"
             )
 
@@ -129,4 +146,5 @@ __all__ = [
     "json_payload_is_usable",
     "json_with_reasoning_retry",
     "payload_with_reasoning_retry",
+    "retry_reasoning_effort",
 ]
