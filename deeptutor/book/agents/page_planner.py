@@ -30,7 +30,9 @@ every importer in the codebase.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
+import re
 from typing import Any
 
 from ..blocks._llm_writer import llm_json
@@ -46,6 +48,11 @@ from ..models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def is_manim_available() -> bool:
+    """Return whether the optional manim dependency is installed."""
+    return importlib.util.find_spec("manim") is not None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -66,7 +73,6 @@ _PHASE1_TYPES = {
     BlockType.CODE,
     BlockType.FLASH_CARDS,
     BlockType.TIMELINE,
-    BlockType.ANIMATION,
 }
 
 
@@ -204,10 +210,11 @@ def _static_plan(
     allowed: set[BlockType] | None = None,
 ) -> list[Block]:
     template = _TEMPLATES_V2.get(chapter.content_type) or _TEMPLATES_V2[ContentType.THEORY]
+    effective_allowed = allowed if allowed is not None else get_plannable_block_types()
     blocks = [
         _build_block(bt, dict(params), chapter, depth=depth)
         for bt, params in template
-        if allowed is None or bt == BlockType.SECTION or bt in allowed
+        if bt == BlockType.SECTION or (bt in effective_allowed and (allowed is None or bt in allowed))
     ]
     if blocks or allowed is None:
         return blocks
@@ -226,7 +233,7 @@ def _static_plan(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-PLANNABLE_BLOCK_TYPES = frozenset(
+_BASE_PLANNABLE_BLOCK_TYPES: frozenset[BlockType] = frozenset(
     {
         BlockType.SECTION,
         BlockType.TEXT,
@@ -235,16 +242,34 @@ PLANNABLE_BLOCK_TYPES = frozenset(
         BlockType.FLASH_CARDS,
         BlockType.FIGURE,
         BlockType.INTERACTIVE,
-        BlockType.ANIMATION,
         BlockType.CODE,
         BlockType.TIMELINE,
     }
 )
 
 
-PLANNER_DEFAULT_BLOCK_TYPES = frozenset(
-    block_type for template in _TEMPLATES_V2.values() for block_type, _params in template
-)
+def get_plannable_block_types() -> frozenset[BlockType]:
+    """Return block types available for planning based on installed dependencies."""
+    if is_manim_available():
+        return _BASE_PLANNABLE_BLOCK_TYPES | {BlockType.ANIMATION}
+    return _BASE_PLANNABLE_BLOCK_TYPES
+
+
+PLANNABLE_BLOCK_TYPES = get_plannable_block_types()
+
+
+def get_planner_default_block_types() -> frozenset[BlockType]:
+    """Return default template block types that are plannable under current dependencies."""
+    plannable = get_plannable_block_types()
+    return frozenset(
+        block_type
+        for template in _TEMPLATES_V2.values()
+        for block_type, _params in template
+        if block_type in plannable
+    )
+
+
+PLANNER_DEFAULT_BLOCK_TYPES = get_planner_default_block_types()
 
 
 _ALLOWED_LLM_TYPES = PLANNABLE_BLOCK_TYPES
@@ -259,7 +284,16 @@ def _architect_prompts(language: str) -> tuple[str, str]:
     """
     bundle = load_book_prompts("page_planner", language)
     catalog = get_book_prompt(bundle, "block_catalog")
+    if not is_manim_available():
+        catalog = re.sub(
+            r"\n\s*-\s*\*\*animation\*\*.*?(?=\n\s*-\s*\*\*|\Z)",
+            "",
+            catalog,
+            flags=re.DOTALL,
+        )
     system_prompt = get_book_prompt(bundle, "architect_system").replace("{block_catalog}", catalog)
+    if not is_manim_available():
+        system_prompt = system_prompt.replace("animation/code", "code").replace("animation / code", "code")
     user_template = get_book_prompt(bundle, "architect_user")
     return system_prompt, user_template
 
@@ -362,7 +396,7 @@ class SectionArchitect:
                 block_type = BlockType(type_str)
             except ValueError:
                 continue
-            if block_type not in _ALLOWED_LLM_TYPES:
+            if block_type not in get_plannable_block_types():
                 continue
             if (
                 allowed is not None
@@ -424,4 +458,7 @@ __all__ = [
     "PLANNER_DEFAULT_BLOCK_TYPES",
     "PagePlanner",
     "SectionArchitect",
+    "get_plannable_block_types",
+    "get_planner_default_block_types",
+    "is_manim_available",
 ]

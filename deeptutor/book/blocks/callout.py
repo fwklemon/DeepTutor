@@ -47,10 +47,10 @@ class CalloutGenerator(BlockGenerator):
         body = await llm_text(
             user_prompt=user_prompt,
             system_prompt=get_book_prompt(prompts, "system"),
-            max_tokens=250,
+            max_tokens=800,
             temperature=0.5,
             language=ctx.language,
-            reasoning_effort="none",
+            reasoning_effort="high",
         )
         if not body.strip():
             raise GenerationFailure("LLM returned no visible callout content.")

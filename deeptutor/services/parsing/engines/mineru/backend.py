@@ -104,7 +104,14 @@ def parse_document_to_workdir(
 
         logger.info("Parsing %s via MinerU cloud API", source_path.name)
         with working_copy(source_path, output_base, cfg, on_output) as upload_path:
-            return parse_cloud(upload_path, output_base, cfg, on_progress=on_output)
+            return parse_cloud(
+                upload_path,
+                output_base,
+                cfg,
+                poll_interval_max=cfg.cloud_poll_interval_max_seconds,
+                timeout=cfg.cloud_poll_timeout_seconds,
+                on_progress=on_output,
+            )
 
     return _parse_local(source_path, output_base, config=cfg, on_output=on_output)
 

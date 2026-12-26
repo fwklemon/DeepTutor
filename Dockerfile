@@ -100,6 +100,19 @@ COPY requirements.txt ./
 RUN pip install --upgrade pip && \
     pip install -r requirements.txt
 
+# Optional document-parsing engines (Settings → Document Parsing). Installing
+# them into the image — rather than `docker exec … pip install`ing a running
+# container — keeps them alive across `compose down` + rebuild (#762-style
+# durability). Versions mirror the [parse-*] extras in pyproject.toml.
+# `markitdown[all]` pins youtube-transcript-api <1.1, which conflicts with the
+# project's >=1.2.0 floor, so the two can't share one resolver run: install it
+# first, then re-assert the project pin in a second step (pip upgrades the
+# already-present package rather than re-resolving markitdown's tree).
+RUN pip install --no-cache-dir \
+        "pymupdf4llm>=1.28.2" \
+        "markitdown[all]>=0.1.7" \
+    && pip install --no-cache-dir "youtube-transcript-api>=1.2.0,<2.0.0"
+
 # ============================================
 # Stage 3: Production Image
 # ============================================

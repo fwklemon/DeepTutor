@@ -176,6 +176,7 @@ def is_tool_schema_unsupported(exc: Exception) -> bool:
             "function calling is not supported",
             "tool use is not supported",
             "tool calling is not supported",
+            "invalid_request",
         )
     )
     if rejected_schema:

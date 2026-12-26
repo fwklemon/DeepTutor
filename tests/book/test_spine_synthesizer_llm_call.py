@@ -151,3 +151,54 @@ async def test_call_json_does_not_retry_a_good_first_answer(
     )
 
     assert calls == [None]
+
+
+@pytest.mark.asyncio
+async def test_call_json_retries_at_low_effort_when_first_attempt_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transport failure on the first attempt (e.g. a proxy 524) is retried."""
+    calls: list[str | None] = []
+
+    async def _stream_llm(self: BaseAgent, **kwargs: Any):
+        calls.append(kwargs.get("reasoning_effort"))
+        if len(calls) == 1:
+            raise RuntimeError("524 timeout / connection error")
+        yield json.dumps({"chapters": [{"title": "Vectors"}]})
+
+    monkeypatch.setattr(BaseAgent, "stream_llm", _stream_llm)
+
+    payload = await SpineSynthesizer()._call_json(
+        system_prompt="Design a spine.",
+        user_prompt="About linear algebra.",
+        stage="spine_draft",
+        expected_key="chapters",
+    )
+
+    assert calls == [None, "low"]
+    assert payload["chapters"] == [{"title": "Vectors"}]
+
+
+@pytest.mark.asyncio
+async def test_call_json_uses_stream_llm_when_not_mocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    async def _stream_llm(self: BaseAgent, **kwargs: Any):
+        calls.append(kwargs)
+        yield '{"chapters": '
+        yield '[{"title": "Vectors"}]}'
+
+    monkeypatch.setattr(BaseAgent, "stream_llm", _stream_llm)
+
+    payload = await SpineSynthesizer()._call_json(
+        system_prompt="Design a spine.",
+        user_prompt="About linear algebra.",
+        stage="spine_draft",
+        expected_key="chapters",
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["stage"] == "spine_draft"
+    assert payload["chapters"] == [{"title": "Vectors"}]

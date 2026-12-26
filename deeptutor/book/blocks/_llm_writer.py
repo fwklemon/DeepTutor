@@ -60,8 +60,20 @@ async def llm_text(
     kwargs.update(get_token_limit_kwargs(model, max_tokens))
     if response_format:
         kwargs["response_format"] = response_format
-    if reasoning_effort is not None:
-        kwargs["reasoning_effort"] = reasoning_effort
+    # Local adaptation: keep book generation on a real reasoning effort. Some
+    # OpenAI-compatible gateways reject "none"/omitted effort or return empty
+    # visible content when thinking is disabled; "high" is the safest
+    # cross-provider value. An explicit caller effort (notably the "low"
+    # structured-retry call) still wins, and a configured effort beats the
+    # default.
+    requested = str(reasoning_effort).strip().lower() if reasoning_effort else ""
+    if requested and requested != "none":
+        chosen_effort: str | None = reasoning_effort
+    else:
+        chosen_effort = getattr(config, "reasoning_effort", None) or "high"
+        if str(chosen_effort).strip().lower() in ("none", ""):
+            chosen_effort = "high"
+    kwargs["reasoning_effort"] = chosen_effort
     call_kwargs = {
         "prompt": user_prompt,
         "system_prompt": system_prompt,

@@ -554,6 +554,38 @@ def test_mineru_allow_local_model_download_default_off_and_env(tmp_path: Path) -
     assert env_service.load_mineru()["allow_local_model_download"] is True
 
 
+def test_mineru_cloud_poll_defaults_clamp_and_env(tmp_path: Path) -> None:
+    """Cloud poll bounds default to 6h / 60s, clamp to their ranges, and honor
+    the per-process env overrides."""
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    defaults = service.load_mineru()
+    assert defaults["cloud_poll_timeout_seconds"] == 21600.0
+    assert defaults["cloud_poll_interval_max_seconds"] == 60.0
+
+    # Numeric strings are coerced; out-of-range values clamp; junk falls back.
+    saved = service.save_mineru(
+        {"cloud_poll_timeout_seconds": "7200", "cloud_poll_interval_max_seconds": 9999}
+    )
+    assert saved["cloud_poll_timeout_seconds"] == 7200.0
+    assert saved["cloud_poll_interval_max_seconds"] == 600.0  # clamped high
+    clamped_low = service.save_mineru({"cloud_poll_timeout_seconds": 1})
+    assert clamped_low["cloud_poll_timeout_seconds"] == 60.0  # clamped low
+    assert service.save_mineru({"cloud_poll_interval_max_seconds": "abc"})[
+        "cloud_poll_interval_max_seconds"
+    ] == 60.0
+
+    env_service = RuntimeSettingsService(
+        tmp_path / "settings2",
+        process_env={
+            "MINERU_CLOUD_POLL_TIMEOUT_SECONDS": "120",
+            "MINERU_CLOUD_POLL_INTERVAL_MAX_SECONDS": "30",
+        },
+    )
+    effective = env_service.load_mineru()
+    assert effective["cloud_poll_timeout_seconds"] == 120.0
+    assert effective["cloud_poll_interval_max_seconds"] == 30.0
+
+
 def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:
     service = RuntimeSettingsService(
         tmp_path / "settings",

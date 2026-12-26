@@ -124,6 +124,37 @@ def test_parse_pdf_to_workdir_dispatches_cloud(
     assert workdir.name == "clouddir"
 
 
+def test_parse_pdf_to_workdir_cloud_threads_poll_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configured cloud poll bounds must reach ``parse_cloud`` — the old
+    hardcoded 300s default is exactly what timed out on a slow backend."""
+    pdf = tmp_path / "exam.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    seen: dict[str, object] = {}
+
+    def fake_cloud(p, base, cfg, **kwargs):  # noqa: ANN001, ANN003
+        seen.update(kwargs)
+        target = Path(base) / "clouddir"
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    monkeypatch.setattr(mineru_cloud, "parse_cloud", fake_cloud)
+
+    mineru_backend.parse_pdf_to_workdir(
+        pdf,
+        tmp_path / "out",
+        config=MinerUConfig(
+            mode="cloud",
+            api_token="t",
+            cloud_poll_timeout_seconds=1234.0,
+            cloud_poll_interval_max_seconds=45.0,
+        ),
+    )
+    assert seen["timeout"] == 1234.0
+    assert seen["poll_interval_max"] == 45.0
+
+
 def test_parse_document_to_workdir_dispatches_office_local(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -378,6 +409,66 @@ def test_parse_cloud_reports_progress(tmp_path: Path, monkeypatch: pytest.Monkey
     )
     assert any("1/3 pages" in r for r in reports)
     assert any("done" in r for r in reports)
+
+
+def test_poll_backoff_grows_and_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait between polls backs off geometrically and never exceeds the cap."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(mineru_cloud.time, "sleep", sleeps.append)
+
+    polls = {"n": 0}
+
+    def fake_get(_client, _path, _key_pool):  # noqa: ANN001
+        polls["n"] += 1
+        state = "running" if polls["n"] < 12 else "done"
+        row = {"file_name": "a.pdf", "state": state}
+        if state == "done":
+            row["full_zip_url"] = "https://zip"
+        return {"code": 0, "data": {"extract_result": [row]}}
+
+    monkeypatch.setattr(mineru_cloud, "_get_json", fake_get)
+
+    url = mineru_cloud._poll_for_zip(
+        None,  # type: ignore[arg-type]  # _get_json is stubbed
+        "B",
+        "a.pdf",
+        key_pool=None,  # type: ignore[arg-type]
+        poll_interval=4.0,
+        poll_interval_max=60.0,
+        timeout=10_000.0,
+    )
+
+    assert url == "https://zip"
+    assert sleeps[0] == 4.0
+    assert all(a <= b for a, b in zip(sleeps, sleeps[1:]))  # monotonically non-decreasing
+    assert max(sleeps) == 60.0  # capped
+    assert sleeps[-1] == 60.0
+
+
+def test_poll_keeps_waiting_on_non_terminal_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``running`` (and any non-terminal state) must keep polling — not abort."""
+    monkeypatch.setattr(mineru_cloud.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        mineru_cloud,
+        "_get_json",
+        lambda *_a, **_k: {
+            "code": 0,
+            "data": {"extract_result": [{"file_name": "a.pdf", "state": "running"}]},
+        },
+    )
+
+    with pytest.raises(MinerUError) as excinfo:
+        mineru_cloud._poll_for_zip(
+            None,  # type: ignore[arg-type]
+            "B",
+            "a.pdf",
+            key_pool=None,  # type: ignore[arg-type]
+            poll_interval=0.0,
+            poll_interval_max=0.0,
+            timeout=0.0,
+        )
+    assert "timed out after 0s" in str(excinfo.value)
+    assert "last state: running" in str(excinfo.value)
 
 
 def test_match_entry_prefers_filename_then_first() -> None:

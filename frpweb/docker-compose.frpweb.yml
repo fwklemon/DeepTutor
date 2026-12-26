@@ -1,0 +1,36 @@
+# frpweb — key-gated front door for DeepTutor.
+#
+# Start the main DeepTutor stack first (it creates the network this joins):
+#   python scripts/docker_compose.py up -d
+# Then:
+#   cd frpweb && docker compose -f docker-compose.frpweb.yml up -d --build
+#
+# Point frpc at 127.0.0.1:${FRPWEB_PORT} — never at the app's own 8001/3782.
+services:
+  frpweb:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deeptutor-frpweb:local
+    container_name: deeptutor-frpweb
+    restart: unless-stopped
+
+    env_file:
+      - .env
+    environment:
+      # Keep the container's listen port identical to the host mapping below
+      # even when .env does not set FRPWEB_PORT.
+      FRPWEB_PORT: "${FRPWEB_PORT:-3800}"
+
+    ports:
+      # Loopback only: frpc runs on this host. Switch to "0.0.0.0:..." only if
+      # the frp client lives on a different machine.
+      - "127.0.0.1:${FRPWEB_PORT:-3800}:${FRPWEB_PORT:-3800}"
+
+    networks:
+      - deeptutor-network
+
+networks:
+  deeptutor-network:
+    external: true
+    name: ${DEEPTUTOR_NETWORK:-deeptutor_deeptutor-network}

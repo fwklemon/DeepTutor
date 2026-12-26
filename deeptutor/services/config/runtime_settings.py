@@ -163,6 +163,16 @@ _DOCLING_MODES = frozenset({DOCLING_MODE_LOCAL, DOCLING_MODE_REMOTE})
 _MINERU_MODEL_VERSIONS = frozenset({"pipeline", "vlm"})
 _MINERU_DOWNLOAD_SOURCES = frozenset({"huggingface", "modelscope"})
 
+# MinerU *cloud* polling bounds. ``cloud_poll_timeout_seconds`` caps the whole
+# submit→done/failed wait (not a single HTTP request); ``cloud_poll_interval_max_seconds``
+# caps the backoff between polls. A self-hosted backend can spend tens of minutes
+# per document, so the default deadline is deliberately generous (6h). Both are
+# clamped to sane ranges and can be overridden per-process via env vars.
+MINERU_CLOUD_POLL_TIMEOUT_DEFAULT = 21600.0
+MINERU_CLOUD_POLL_TIMEOUT_RANGE = (60.0, 604800.0)
+MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT = 60.0
+MINERU_CLOUD_POLL_INTERVAL_MAX_RANGE = (4.0, 600.0)
+
 DOCUMENT_PARSING_ENGINE_TEXT_ONLY = "text_only"
 DOCUMENT_PARSING_ENGINE_MINERU = "mineru"
 DOCUMENT_PARSING_ENGINE_DOCLING = "docling"
@@ -218,6 +228,10 @@ _DEFAULT_MINERU_ENGINE: dict[str, Any] = {
     "max_pages_per_part": 180,
     "normalize_tiny_scans": False,
     "allow_local_model_download": False,
+    # Cloud-mode polling bounds (ignored by local mode). The timeout is the whole
+    # submit→done/failed deadline; the interval is the backoff cap between polls.
+    "cloud_poll_timeout_seconds": MINERU_CLOUD_POLL_TIMEOUT_DEFAULT,
+    "cloud_poll_interval_max_seconds": MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT,
 }
 
 # Docling engine slice. ``mode`` selects the in-process ``docling`` package
@@ -471,6 +485,16 @@ def _coerce_int(value: Any, default: int) -> int:
 
 def _coerce_clamped_int(value: Any, default: int, low: int, high: int) -> int:
     coerced = _coerce_int(value, default)
+    return max(low, min(high, coerced))
+
+
+def _coerce_clamped_float(value: Any, default: float, low: float, high: float) -> float:
+    try:
+        coerced = float(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    if coerced != coerced:  # NaN
+        return default
     return max(low, min(high, coerced))
 
 
@@ -1044,6 +1068,10 @@ class RuntimeSettingsService:
             payload["language"] = value
         if value := self._process_env_value("MINERU_ALLOW_LOCAL_MODEL_DOWNLOAD"):
             payload["allow_local_model_download"] = _coerce_bool(value, False)
+        if value := self._process_env_value("MINERU_CLOUD_POLL_TIMEOUT_SECONDS"):
+            payload["cloud_poll_timeout_seconds"] = value
+        if value := self._process_env_value("MINERU_CLOUD_POLL_INTERVAL_MAX_SECONDS"):
+            payload["cloud_poll_interval_max_seconds"] = value
         return self._normalize_mineru_engine(payload)
 
     def _apply_pageindex_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -1311,6 +1339,16 @@ class RuntimeSettingsService:
             "normalize_tiny_scans": _coerce_bool(settings.get("normalize_tiny_scans"), False),
             "allow_local_model_download": _coerce_bool(
                 settings.get("allow_local_model_download"), False
+            ),
+            "cloud_poll_timeout_seconds": _coerce_clamped_float(
+                settings.get("cloud_poll_timeout_seconds"),
+                MINERU_CLOUD_POLL_TIMEOUT_DEFAULT,
+                *MINERU_CLOUD_POLL_TIMEOUT_RANGE,
+            ),
+            "cloud_poll_interval_max_seconds": _coerce_clamped_float(
+                settings.get("cloud_poll_interval_max_seconds"),
+                MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT,
+                *MINERU_CLOUD_POLL_INTERVAL_MAX_RANGE,
             ),
         }
 

@@ -45,7 +45,7 @@ def _subsection_token_budget(target_words: int) -> int:
     deliberately loose ratio.
     """
     words = max(1, int(target_words or 0))
-    return max(1200, min(8000, int(words * 3.0) + 400))
+    return max(2000, min(8000, int(words * 3.0) + 400))
 
 
 _DEFAULT_SUBSECTION_WORDS = 320
@@ -110,18 +110,65 @@ class SectionGenerator(BlockGenerator):
             relevant_chunks = []
 
         subs = outline["subsections"]
-        coros = [
-            self._fill_subsection(
-                ctx=ctx,
-                chapter_title=chapter_title,
-                section_focus=focus_topic,
-                outline_intro=outline.get("intro", ""),
-                sub=sub,
-                chunks=relevant_chunks,
+
+        # Helper to execute a single subsection with cooldown
+        async def _fill_one_sub(sub_item: dict[str, Any], sem: asyncio.Semaphore | None = None, cooldown: float = 1.0) -> str:
+            if sem is not None:
+                async with sem:
+                    res = await self._fill_subsection(
+                        ctx=ctx,
+                        chapter_title=chapter_title,
+                        section_focus=focus_topic,
+                        outline_intro=outline.get("intro", ""),
+                        sub=sub_item,
+                        chunks=relevant_chunks,
+                    )
+                    if cooldown > 0:
+                        await asyncio.sleep(cooldown)
+                    return res
+            else:
+                res = await self._fill_subsection(
+                    ctx=ctx,
+                    chapter_title=chapter_title,
+                    section_focus=focus_topic,
+                    outline_intro=outline.get("intro", ""),
+                    sub=sub_item,
+                    chunks=relevant_chunks,
+                )
+                if cooldown > 0:
+                    await asyncio.sleep(cooldown)
+                return res
+
+        # 限制最大并发数为 3，并增加小节间的 sleep 冷却时间
+        sem3 = asyncio.Semaphore(3)
+        try:
+            bodies = await asyncio.gather(
+                *[_fill_one_sub(sub, sem=sem3, cooldown=1.0) for sub in subs],
+                return_exceptions=False,
             )
-            for sub in subs
-        ]
-        bodies = await asyncio.gather(*coros, return_exceptions=False)
+        except Exception as exc:
+            logger.warning(
+                f"SectionGenerator 并发生成遇到异常 ({exc})，自动降级为单请求串行生成并增加冷却时间..."
+            )
+            # 遇到并发高或限流报错，自动降级为单请求串行生成
+            bodies = []
+            for idx, sub in enumerate(subs):
+                if idx > 0:
+                    await asyncio.sleep(2.0)  # 串行模式下增加小节间 2.0s 冷却等待
+                sub_body = ""
+                for attempt in range(1, 4):
+                    try:
+                        sub_body = await _fill_one_sub(sub, sem=None, cooldown=1.5)
+                        break
+                    except Exception as sub_exc:
+                        logger.warning(
+                            f"串行生成小节 '{sub.get('heading')}' 失败 (第 {attempt}/3 次重试): {sub_exc}"
+                        )
+                        if attempt < 3:
+                            await asyncio.sleep(3.0 * attempt)
+                        else:
+                            raise
+                bodies.append(sub_body)
 
         filled: list[dict[str, Any]] = []
         for sub, body in zip(subs, bodies):
@@ -208,7 +255,7 @@ class SectionGenerator(BlockGenerator):
                 temperature=0.4,
                 language=ctx.language,
                 expected_key="subsections",
-                reasoning_effort="none",
+                reasoning_effort="high",
             )
         except Exception as exc:
             logger.warning(f"SectionGenerator outline LLM failed: {exc}")
@@ -308,7 +355,7 @@ class SectionGenerator(BlockGenerator):
                 max_tokens=_subsection_token_budget(target_words),
                 temperature=0.5,
                 language=ctx.language,
-                reasoning_effort="none",
+                reasoning_effort="high",
             )
         except Exception as exc:
             logger.warning(f"SectionGenerator subsection LLM failed: {exc}")

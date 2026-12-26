@@ -67,7 +67,7 @@ class TextGenerator(BlockGenerator):
             max_tokens=1400,
             temperature=0.45,
             language=ctx.language,
-            reasoning_effort="none",
+            reasoning_effort="high",
         )
         if not body.strip():
             raise GenerationFailure("LLM returned no visible text content.")
@@ -106,10 +106,10 @@ async def generate_bridge_text(
     body = await llm_text(
         user_prompt=user_prompt,
         system_prompt=get_book_prompt(prompts, "bridge_system"),
-        max_tokens=300,
+        max_tokens=600,
         temperature=0.5,
         language=language,
-        reasoning_effort="none",
+        reasoning_effort="high",
     )
     return body.strip()
 

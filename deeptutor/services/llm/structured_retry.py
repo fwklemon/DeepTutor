@@ -65,17 +65,38 @@ async def payload_with_reasoning_retry(
     good answer. Returns the first usable payload, else the first non-empty
     one, else ``None``.
     """
-    first = parse_json_response(await run(None), logger_instance=logger_instance, fallback=None)
-    if is_usable(first):
-        return first
+    first = None
+    try:
+        first = parse_json_response(
+            await run(None), logger_instance=logger_instance, fallback=None
+        )
+        if is_usable(first):
+            return first
+    except Exception as exc:
+        # A transport failure (e.g. a proxy 524 while a reasoning model thinks)
+        # is exactly the case the low-effort retry exists for; do not let it
+        # escape and cost the caller its structured payload.
+        if logger_instance:
+            logger_instance.warning(
+                f"Initial LLM call failed ({exc}); retrying at "
+                f"reasoning_effort='{RETRY_REASONING_EFFORT}'"
+            )
 
-    retried = parse_json_response(
-        await run(RETRY_REASONING_EFFORT),
-        logger_instance=logger_instance,
-        fallback=None,
-    )
-    if is_usable(retried):
-        return retried
+    retried = None
+    try:
+        retried = parse_json_response(
+            await run(RETRY_REASONING_EFFORT),
+            logger_instance=logger_instance,
+            fallback=None,
+        )
+        if is_usable(retried):
+            return retried
+    except Exception as exc:
+        if logger_instance:
+            logger_instance.warning(
+                f"Retry LLM call at reasoning_effort='{RETRY_REASONING_EFFORT}' "
+                f"also failed: {exc}"
+            )
 
     for candidate in (first, retried):
         if candidate:

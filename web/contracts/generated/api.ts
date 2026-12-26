@@ -15569,6 +15569,16 @@ export interface components {
       /** Api Token */
       readonly api_token?: string | readonly string[] | null;
       /**
+       * Cloud Poll Interval Max Seconds
+       * @default 60
+       */
+      readonly cloud_poll_interval_max_seconds: number;
+      /**
+       * Cloud Poll Timeout Seconds
+       * @default 21600
+       */
+      readonly cloud_poll_timeout_seconds: number;
+      /**
        * Enable Formula
        * @default true
        */

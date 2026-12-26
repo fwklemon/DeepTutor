@@ -41,10 +41,16 @@ from .formats import MINERU_PDF_FORMATS, MINERU_SUPPORTED_FORMATS
 
 logger = logging.getLogger(__name__)
 
-# Async polling defaults. MinerU recommends a 3–5s interval; parsing a typical
-# exam paper completes well under a few minutes.
+# Async polling defaults. MinerU recommends a 3–5s interval to start; we back off
+# from there up to ``DEFAULT_POLL_INTERVAL_MAX_SECONDS`` so a multi-hour job on a
+# self-hosted backend does not hammer it with thousands of requests. The overall
+# deadline is generous by default (6h) because a document with OCR / VLM layout
+# understanding can legitimately take tens of minutes, and only covers the whole
+# submit→done/failed cycle — each individual request keeps its own short timeout.
 DEFAULT_POLL_INTERVAL_SECONDS = 4.0
-DEFAULT_TIMEOUT_SECONDS = 300.0
+DEFAULT_POLL_INTERVAL_MAX_SECONDS = 60.0
+DEFAULT_TIMEOUT_SECONDS = 21600.0
+_POLL_BACKOFF_FACTOR = 1.5
 _SUBMIT_TIMEOUT_SECONDS = 60.0
 _UPLOAD_TIMEOUT_SECONDS = 300.0
 _DOWNLOAD_TIMEOUT_SECONDS = 300.0
@@ -63,6 +69,7 @@ def parse_cloud(
     config: MinerUConfig,
     *,
     poll_interval: float = DEFAULT_POLL_INTERVAL_SECONDS,
+    poll_interval_max: float = DEFAULT_POLL_INTERVAL_MAX_SECONDS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     on_progress: Callable[[str], None] | None = None,
 ) -> Path:
@@ -71,6 +78,8 @@ def parse_cloud(
     The working dir sits under ``output_base`` (named after the input stem) and
     holds the unzipped MinerU artifacts. ``on_progress`` (if given) receives a
     short status line whenever the polled task state / page count changes.
+    ``timeout`` caps the whole polling cycle (not a single HTTP request); the
+    interval backs off from ``poll_interval`` up to ``poll_interval_max``.
     Raises :class:`MinerUError` on any misconfiguration, API error, timeout,
     or extraction failure.
     """
@@ -120,6 +129,7 @@ def parse_cloud(
             key_pool,
             report=report,
             poll_interval=poll_interval,
+            poll_interval_max=poll_interval_max,
             timeout=timeout,
         )
 
@@ -144,6 +154,7 @@ def _upload_and_fetch_archive(
     *,
     report: Callable[[str], None],
     poll_interval: float,
+    poll_interval_max: float,
     timeout: float,
 ) -> bytes:
     """Run the upload → poll → download trio for one input file and return the
@@ -159,6 +170,7 @@ def _upload_and_fetch_archive(
         batch_id,
         part_path.name,
         poll_interval=poll_interval,
+        poll_interval_max=poll_interval_max,
         timeout=timeout,
         on_progress=report,
         key_pool=key_pool,
@@ -177,6 +189,7 @@ def _parse_pdf_in_parts(
     page_count: int,
     report: Callable[[str], None],
     poll_interval: float,
+    poll_interval_max: float,
     timeout: float,
 ) -> Path:
     """Slice an oversized PDF, parse each part through the normal cloud flow,
@@ -211,6 +224,7 @@ def _parse_pdf_in_parts(
                     key_pool,
                     report=report,
                     poll_interval=poll_interval,
+                    poll_interval_max=poll_interval_max,
                     timeout=timeout,
                 )
             else:
@@ -438,13 +452,22 @@ def _poll_for_zip(
     *,
     key_pool: KeyPool,
     poll_interval: float,
+    poll_interval_max: float,
     timeout: float,
     on_progress: Callable[[str], None] | None = None,
 ) -> str:
-    """Poll the batch results until our file is ``done``; return full_zip_url."""
+    """Poll the batch results until our file is ``done``; return full_zip_url.
+
+    The wait between polls backs off geometrically from ``poll_interval`` up to
+    ``poll_interval_max``. The first polls stay fast so a quick parse is picked
+    up immediately; long jobs settle onto the capped interval instead of issuing
+    thousands of requests. Any non-terminal ``state`` (``running``, ``pending``,
+    …) simply keeps polling — only ``done`` succeeds and only ``failed`` aborts.
+    """
     deadline = time.monotonic() + timeout
     last_state = ""
     last_report = ""
+    interval = min(poll_interval, poll_interval_max)
     while True:
         payload = _get_json(client, f"/api/v4/extract-results/batch/{batch_id}", key_pool)
         results = (payload.get("data") or {}).get("extract_result") or []
@@ -477,7 +500,8 @@ def _poll_for_zip(
                 f"MinerU parsing timed out after {int(timeout)}s "
                 f"(last state: {last_state or 'unknown'})."
             )
-        time.sleep(poll_interval)
+        time.sleep(interval)
+        interval = min(interval * _POLL_BACKOFF_FACTOR, poll_interval_max)
 
 
 def verify_credentials(config: MinerUConfig) -> None:

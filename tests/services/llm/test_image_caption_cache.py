@@ -81,7 +81,9 @@ async def test_reuses_caption_and_persists_only_derived_text(cache_root):
         ("extra_headers", {"x-routing": "other"}),
         ("wire_api", "responses"),
         ("api_format", "anthropic"),
-        ("reasoning_effort", "high"),
+        # LLMConfig defaults to "high" in this deployment; use a different
+        # value so the identity key still has to change.
+        ("reasoning_effort", "low"),
         ("max_tokens", 200),
         ("temperature", 0.1),
     ],

@@ -542,6 +542,31 @@ async def test_mineru_settings_roundtrip_redacts_token(
 
 
 @pytest.mark.asyncio
+async def test_mineru_settings_roundtrip_cloud_poll_bounds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
+
+    # Defaults are surfaced so the UI can render them.
+    defaults = await settings_router.get_mineru_settings()
+    assert defaults["settings"]["cloud_poll_timeout_seconds"] == 21600.0
+    assert defaults["settings"]["cloud_poll_interval_max_seconds"] == 60.0
+
+    payload = settings_router.MinerUSettingsUpdate(
+        mode="cloud",
+        api_base_url="https://mineru.net",
+        cloud_poll_timeout_seconds=43200.0,
+        cloud_poll_interval_max_seconds=120.0,
+    )
+    response = await settings_router.update_mineru_settings(payload)
+
+    assert response["settings"]["cloud_poll_timeout_seconds"] == 43200.0
+    assert response["settings"]["cloud_poll_interval_max_seconds"] == 120.0
+    assert service.load_mineru()["cloud_poll_timeout_seconds"] == 43200.0
+
+
+@pytest.mark.asyncio
 async def test_mineru_settings_accept_token_array(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

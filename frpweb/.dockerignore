@@ -1,0 +1,6 @@
+# The key lives here — keep it out of the image and its build cache.
+.env
+
+# Python bytecode from local syntax checks
+__pycache__/
+*.pyc

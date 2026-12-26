@@ -119,6 +119,8 @@ def test_export_is_value_free_and_preserves_safe_configuration(tmp_path) -> None
         "max_pages_per_part": 180,
         "normalize_tiny_scans": False,
         "allow_local_model_download": False,
+        "cloud_poll_timeout_seconds": 21600.0,
+        "cloud_poll_interval_max_seconds": 60.0,
     }
     assert profile["settings"]["document_parsing"]["engines"]["tika"] == {
         "server_url_present": True

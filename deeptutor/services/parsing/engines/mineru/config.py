@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deeptutor.services.config.runtime_settings import (
+    MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT,
+    MINERU_CLOUD_POLL_TIMEOUT_DEFAULT,
     MINERU_MODE_CLOUD,
     MINERU_MODE_LOCAL,
     load_mineru_settings,
@@ -78,6 +80,12 @@ class MinerUConfig:
     # into a single working dir (see ``cloud.parse_cloud``). Values above the
     # MinerU cloud ceiling are clamped in ``__post_init__``.
     max_pages_per_part: int = DEFAULT_MAX_PAGES_PER_PART
+    # Cloud mode: cap the whole submit→done/failed poll cycle (seconds). A
+    # self-hosted backend can take tens of minutes per document, so the default
+    # is generous (6h). The per-request HTTP timeout stays short and separate.
+    cloud_poll_timeout_seconds: float = MINERU_CLOUD_POLL_TIMEOUT_DEFAULT
+    # Cloud mode: upper bound (seconds) the poll interval backs off to.
+    cloud_poll_interval_max_seconds: float = MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT
 
     def __post_init__(self) -> None:
         if self.max_pages_per_part > MAX_PAGES_PER_PART_CEILING:
@@ -130,6 +138,13 @@ def resolve_mineru_config() -> MinerUConfig:
             DEFAULT_MAX_PAGES_PER_PART
             if settings.get("max_pages_per_part") is None
             else int(settings.get("max_pages_per_part"))  # type: ignore[arg-type]
+        ),
+        cloud_poll_timeout_seconds=float(
+            settings.get("cloud_poll_timeout_seconds") or MINERU_CLOUD_POLL_TIMEOUT_DEFAULT
+        ),
+        cloud_poll_interval_max_seconds=float(
+            settings.get("cloud_poll_interval_max_seconds")
+            or MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT
         ),
     )
 

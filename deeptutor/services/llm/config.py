@@ -122,7 +122,7 @@ class LLMConfig:
     extra_headers: dict[str, str] | None = None
     wire_api: str = "auto"
     api_format: str = "auto"
-    reasoning_effort: str | None = None
+    reasoning_effort: str | None = "high"
     context_window: int | None = None
     max_tokens: int = 4096
     temperature: float = 0.7
@@ -227,7 +227,7 @@ def _get_llm_config_from_resolver() -> LLMConfig:
         extra_headers=resolved.extra_headers,
         wire_api=resolved.wire_api,
         api_format=resolved.api_format,
-        reasoning_effort=resolved.reasoning_effort,
+        reasoning_effort=resolved.reasoning_effort or "high",
         context_window=resolved.context_window,
     )
 

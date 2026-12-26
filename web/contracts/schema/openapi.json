@@ -7932,6 +7932,16 @@
             ],
             "title": "Api Token"
           },
+          "cloud_poll_interval_max_seconds": {
+            "default": 60.0,
+            "title": "Cloud Poll Interval Max Seconds",
+            "type": "number"
+          },
+          "cloud_poll_timeout_seconds": {
+            "default": 21600.0,
+            "title": "Cloud Poll Timeout Seconds",
+            "type": "number"
+          },
           "enable_formula": {
             "default": true,
             "title": "Enable Formula",

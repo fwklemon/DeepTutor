@@ -44,6 +44,8 @@ from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
     CHAT_ATTACHMENT_MAX_FILE_MB_RANGE,
     CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE,
+    MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT,
+    MINERU_CLOUD_POLL_TIMEOUT_DEFAULT,
     compute_ws_max_size,
 )
 from deeptutor.services.config.settings_draft import (
@@ -462,6 +464,11 @@ class MinerUSettingsUpdate(BaseModel):
     # Off by default → a local parse fails fast rather than silently pulling
     # multi-GB model weights on first run.
     allow_local_model_download: bool = False
+    # Cloud-mode polling bounds: whole-cycle deadline (seconds) and the cap on
+    # the backoff interval between polls. Raised from the old hardcoded 300s
+    # because a self-hosted backend can take tens of minutes per document.
+    cloud_poll_timeout_seconds: float = MINERU_CLOUD_POLL_TIMEOUT_DEFAULT
+    cloud_poll_interval_max_seconds: float = MINERU_CLOUD_POLL_INTERVAL_MAX_DEFAULT
 
 
 class MinerUModelDownloadPayload(BaseModel):
@@ -1389,6 +1396,8 @@ async def update_mineru_settings(payload: MinerUSettingsUpdate):
             "max_pages_per_part": current.get("max_pages_per_part", 180),
             "normalize_tiny_scans": current.get("normalize_tiny_scans", False),
             "allow_local_model_download": payload.allow_local_model_download,
+            "cloud_poll_timeout_seconds": payload.cloud_poll_timeout_seconds,
+            "cloud_poll_interval_max_seconds": payload.cloud_poll_interval_max_seconds,
         }
     )
     return _mineru_settings_payload()

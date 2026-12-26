@@ -1,0 +1,161 @@
+# frpweb edge — a key-gated reverse proxy in front of DeepTutor's frontend.
+#
+# This file is a TEMPLATE. entrypoint.sh renders it with `envsubst` and an
+# explicit variable list, so only the ${...} placeholders below are replaced.
+# Everything else starting with `$` (e.g. $http_upgrade, $host, $request_uri)
+# is nginx syntax and must reach nginx verbatim.
+
+# Matches the ownership the official nginx image gives /var/cache/nginx, which
+# still receives oversized request bodies even with request buffering off.
+user  nginx;
+worker_processes auto;
+error_log /dev/stderr warn;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include      /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    log_format frpweb '$remote_addr - "$request" $status $body_bytes_sent "$http_user_agent"';
+    access_log /dev/stdout frpweb;
+
+    sendfile    on;
+    tcp_nopush  on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+    server_tokens off;
+
+    # WebSocket plumbing: ask for an upgrade only when the client did, and
+    # otherwise strip the hop-by-hop Connection header we set globally below.
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    # Resolve the upstream per request instead of once at startup, so a
+    # recreated `deeptutor` container (new IP) keeps working without a frpweb
+    # restart. 127.0.0.11 is Docker's embedded DNS; override FRPWEB_DOCKER_DNS
+    # for other runtimes.
+    resolver ${DOCKER_DNS} valid=30s ipv6=off;
+
+    server {
+        listen      ${FRPWEB_PORT};
+        server_name _;
+
+        # Knowledge-base uploads stream through this proxy and are deliberately
+        # not size-capped in front of an already private service.
+        client_max_body_size   0;
+        client_body_buffer_size 128k;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto ${FORWARDED_PROTO};
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Port  $server_port;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+
+        proxy_connect_timeout 15s;
+        proxy_send_timeout    3600s;
+        proxy_read_timeout    3600s;
+        # Long-running turns stream their output; buffering would stall them.
+        proxy_buffering         off;
+        proxy_request_buffering off;
+
+        set $deeptutor_upstream "http://${UPSTREAM_HOST}:${UPSTREAM_PORT}";
+
+        # ------------------------------------------------------------------
+        # Gate — public endpoints (never behind auth_request)
+        # ------------------------------------------------------------------
+
+        location = /__gate {
+            return 302 /__gate/;
+        }
+
+        # Self-contained login page (inline CSS/JS, no external assets).
+        #
+        # A *prefix* location, not `=`: for a URI ending in "/" nginx resolves
+        # the alias to the directory and then internally redirects to
+        # /__gate/index.html, which has to match this same block. An exact-match
+        # location would not match that redirect, and the request would fall
+        # through to `location /` and be gated — by itself.
+        location /__gate/ {
+            alias /usr/share/nginx/gate/;
+            index index.html;
+            default_type text/html;
+            add_header X-Frame-Options        "DENY"            always;
+            add_header X-Content-Type-Options "nosniff"         always;
+            add_header Referrer-Policy        "same-origin"     always;
+            add_header Cache-Control          "no-store"        always;
+        }
+
+        location = /__gate/login {
+            proxy_set_header Connection "";
+            proxy_set_header Cookie $http_cookie;
+            proxy_pass http://127.0.0.1:${GATE_PORT}/login;
+        }
+
+        location = /__gate/logout {
+            proxy_set_header Connection "";
+            proxy_set_header Cookie $http_cookie;
+            proxy_pass http://127.0.0.1:${GATE_PORT}/logout;
+        }
+
+        # Liveness probe: reaches nginx *and* the gate, and needs no cookie.
+        location = /__gate/healthz {
+            access_log off;
+            proxy_set_header Connection "";
+            proxy_pass http://127.0.0.1:${GATE_PORT}/healthz;
+        }
+
+        # ------------------------------------------------------------------
+        # Gate — internal endpoints
+        # ------------------------------------------------------------------
+
+        # auth_request target. `internal` makes it unreachable from outside,
+        # so a client cannot probe the gate directly.
+        location = /__gate/auth {
+            internal;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Connection "";
+            proxy_set_header Cookie $http_cookie;
+            proxy_pass http://127.0.0.1:${GATE_PORT}/auth;
+        }
+
+        # Where a failed auth lands. The gate percent-encodes the original URI
+        # into `next`, which preserves query strings across the login round
+        # trip (something nginx cannot encode for us here).
+        #
+        # The target must be a variable: a literal `proxy_pass .../deny` is
+        # rejected inside a named location.
+        location @gate_deny {
+            set $gate_deny "http://127.0.0.1:${GATE_PORT}/deny";
+            proxy_set_header Connection "";
+            proxy_set_header X-Original-URI $request_uri;
+            # The client body is irrelevant to a "please log in" redirect, and
+            # forwarding it would make the gate read a whole upload just to
+            # answer 302.
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_pass $gate_deny;
+        }
+
+        # ------------------------------------------------------------------
+        # The application
+        # ------------------------------------------------------------------
+
+        location / {
+            auth_request /__gate/auth;
+            error_page 401 = @gate_deny;
+            # $request_uri (not $uri) keeps the raw path *and* query string.
+            proxy_pass $deeptutor_upstream$request_uri;
+        }
+    }
+}

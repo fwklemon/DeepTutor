@@ -219,7 +219,7 @@ class SpineSynthesizer(BookAgent):
         user_prompt = user_template.format(
             proposal_block=proposal_block,
             exploration_summary=exploration_summary,
-            draft_block=_clip(_safe_json(draft), 4500),
+            draft_block=_safe_json(draft),
         )
         result = await self._call_json(
             system_prompt=system_prompt,
@@ -243,8 +243,8 @@ class SpineSynthesizer(BookAgent):
             return {}
         user_prompt = user_template.format(
             proposal_block=proposal_block,
-            critique_block=_clip(_safe_json(critique), 2400),
-            draft_block=_clip(_safe_json(draft), 4500),
+            critique_block=_safe_json(critique),
+            draft_block=_safe_json(draft),
         )
         return await self._call_json(
             system_prompt=system_prompt,

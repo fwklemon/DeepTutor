@@ -36,7 +36,10 @@ async def test_text_block_persists_only_visible_reader_content(
 
     assert result.status == BlockStatus.READY
     assert result.payload["body"] == "Polished reader paragraph."
-    assert calls[0]["reasoning_effort"] == "none"
+    # Local deployment adaptation: reader-facing blocks request a real
+    # reasoning effort instead of disabling thinking (see
+    # ``deeptutor/book/blocks/_llm_writer.py``).
+    assert calls[0]["reasoning_effort"] == "high"
 
 
 @pytest.mark.asyncio

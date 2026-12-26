@@ -34,6 +34,9 @@ def test_request_compatibility_classifiers_match_known_provider_errors() -> None
     assert is_tool_schema_unsupported(
         ValueError("404_NOT_FOUND: function schema endpoint is unavailable")
     )
+    assert is_tool_schema_unsupported(
+        ValueError("Error code: 400 - {'error': {'message': 'invalid_request', 'type': 'invalid_request'}}")
+    )
     assert is_image_input_unsupported(ValueError("content must be a string"))
 
 

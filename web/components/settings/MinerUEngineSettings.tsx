@@ -25,6 +25,8 @@ const DEFAULT_BASE_URL = "https://mineru.net";
 const DEFAULT_HF_ENDPOINT = "https://huggingface.co";
 const LANGUAGE_AUTO = "auto";
 const TOKEN_MASK = "••••••••••••";
+const DEFAULT_CLOUD_POLL_TIMEOUT_SECONDS = 21600;
+const DEFAULT_CLOUD_POLL_INTERVAL_MAX_SECONDS = 60;
 const MODEL_VERSIONS: MinerUModelVersion[] = ["pipeline", "vlm"];
 const DOWNLOAD_SOURCES: MinerUDownloadSource[] = ["huggingface", "modelscope"];
 const DOWNLOAD_SOURCE_LABELS: Record<MinerUDownloadSource, string> = {
@@ -46,6 +48,8 @@ type MinerUSettings = {
   enable_table: boolean;
   is_ocr: boolean;
   allow_local_model_download: boolean;
+  cloud_poll_timeout_seconds: number;
+  cloud_poll_interval_max_seconds: number;
 };
 
 type DownloadStatus = {
@@ -80,6 +84,10 @@ function normalizeDraft(payload: MinerUPayload): MinerUSettings {
     enable_table: Boolean(s.enable_table),
     is_ocr: Boolean(s.is_ocr),
     allow_local_model_download: Boolean(s.allow_local_model_download),
+    cloud_poll_timeout_seconds:
+      Number(s.cloud_poll_timeout_seconds) || DEFAULT_CLOUD_POLL_TIMEOUT_SECONDS,
+    cloud_poll_interval_max_seconds:
+      Number(s.cloud_poll_interval_max_seconds) || DEFAULT_CLOUD_POLL_INTERVAL_MAX_SECONDS,
   };
 }
 
@@ -607,6 +615,40 @@ export function MinerUEngineSettings() {
               "Verifies the token against the MinerU API (no quota used).",
             )}
             control={renderTestControl(t("Test"))}
+          />
+          <SettingRow
+            title={t("Poll timeout (seconds)")}
+            description={t(
+              "How long to wait for a parse to finish. Default 21600 (6 hours). Raise it for a slow self-hosted backend; a document with OCR / layout analysis can take tens of minutes.",
+            )}
+            control={
+              <input
+                type="number"
+                min={60}
+                className={`${inputClass} w-40`}
+                value={draft.cloud_poll_timeout_seconds}
+                onChange={(e) =>
+                  patch({ cloud_poll_timeout_seconds: Number(e.target.value) })
+                }
+              />
+            }
+          />
+          <SettingRow
+            title={t("Max poll interval (seconds)")}
+            description={t(
+              "The wait between status checks backs off from 4s up to this cap, so a multi-hour job does not flood the backend. Default 60.",
+            )}
+            control={
+              <input
+                type="number"
+                min={4}
+                className={`${inputClass} w-40`}
+                value={draft.cloud_poll_interval_max_seconds}
+                onChange={(e) =>
+                  patch({ cloud_poll_interval_max_seconds: Number(e.target.value) })
+                }
+              />
+            }
           />
         </SettingSection>
       )}
